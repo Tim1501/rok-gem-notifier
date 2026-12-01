@@ -145,7 +145,6 @@ CHANGELOG = [
         "Today's gathers by mine level, and today compared with yesterday",
         "Brand box with rotating tips on the Marches page",
         "Gems farmed and vs yesterday in one box",
-        "Overlay: header with today's gems and next resend, progress line per march",
     ]),
     ("1.0.13", "2026-11-27", [
         "Log keeps a history with times: scroll back, or Clear it",
@@ -1110,10 +1109,6 @@ class Overlay:
         else:
             self.show()
 
-    W = 214                  # content width of both boxes (header and marches)
-    COLS = {"idle": MUTED, "walking": ORANGE, "returning": BLUE, "update": GOLD,
-            "gathering": GREEN, "ready": RED}
-
     def show(self):
         a = self.app
         w = self.win = tk.Toplevel(a.root)
@@ -1125,52 +1120,22 @@ class Overlay:
             w.attributes("-transparentcolor", self.KEY)
         except tk.TclError:
             w.configure(bg=BG)              # no see-through colour: square corners
-        holder = tk.Frame(w, bg=w["bg"])
-        holder.pack()
-        W = self.W
-
-        # header box: gems today and the next gather to end, on one line
-        self.hbox = Box(holder, CARD, radius=9, pad=(10, 5), outline=BORDER, shrink=True)
-        self.hbox.pack(anchor="w", pady=(0, 4))
-        hd = tk.Frame(self.hbox.body, bg=CARD, width=W, height=18)
-        hd.pack()
-        hd.pack_propagate(False)
-        tk.Label(hd, text="\u25c6", fg=GEM_RED, bg=CARD, font=font(7)).pack(side="left", padx=(0, 4))
-        self.h_gems = tk.Label(hd, text="0", fg=WHITE, bg=CARD, font=font(9, "head"))
-        self.h_gems.pack(side="left")
-        tk.Label(hd, text="today", fg=MUTED, bg=CARD, font=font(7)).pack(side="left", padx=(4, 0),
-                                                                          pady=(2, 0))
-        self.h_time = tk.Label(hd, text="", fg=WHITE, bg=CARD, font=(F["log"], 8, "bold"))
-        self.h_time.pack(side="right")
-        self.h_next = tk.Label(hd, text="", fg=TEXT, bg=CARD, font=font(8, "med"))
-        self.h_next.pack(side="right", padx=(0, 6))
-
-        # marches box: dot, name, timer, and a thin progress line per march
-        self.box = Box(holder, CARD, radius=9, pad=(10, 6), outline=BORDER, shrink=True)
-        self.box.pack(anchor="w")
+        self.box = Box(w, BG, radius=12, pad=(10, 7), outline=LINE, shrink=True)
+        self.box.pack()
         self.frame = self.box.body
-        self.hint = tk.Label(self.frame, text=f"DRAG ME  -  {key_label(a.keys['move'])} LOCKS",
-                             fg=ORANGE, bg=CARD, font=font(7, "semi"))
-        self.rows, self.bars, self.row_bg = [], [], []
+        self.hint = tk.Label(self.frame, text=f"DRAG ME - {key_label(a.keys['move'])} LOCKS", fg=ORANGE,
+                             bg=BG, font=a.mono(7))
+        self.rows = []
         for _ in range(MAX_MARCHES):
-            row = tk.Frame(self.frame, bg=CARD)
-            top = tk.Frame(row, bg=CARD, width=W, height=17)
-            top.pack()
-            top.pack_propagate(False)
-            ic = tk.Label(top, bg=CARD, bd=0, image=a.status_img("idle", 10))
-            n = tk.Label(top, bg=CARD, fg=WHITE, font=font(9, "semi"), anchor="w")
-            t = tk.Label(top, bg=CARD, fg=WHITE, font=(F["log"], 8, "bold"), anchor="e")
-            ic.pack(side="left", padx=(0, 7))
+            row = tk.Frame(self.frame, bg=BG)
+            ic = tk.Label(row, bg=BG, bd=0, image=a.status_img("idle", 12))
+            n = tk.Label(row, bg=BG, fg=TEXT, font=a.mono(9), width=9, anchor="w")
+            t = tk.Label(row, bg=BG, fg=WHITE, font=a.mono(9), width=8, anchor="e")
+            ic.pack(side="left", padx=(2, 8), pady=1)
             n.pack(side="left")
-            t.pack(side="right")
-            bar = Bar(row, W, 3)
-            bar.pack(pady=(1, 3))
+            t.pack(side="left")
             self.rows.append((row, ic, n, t))
-            self.bars.append(bar)
-            self.row_bg.append(CARD)
-        widgets = [w, holder, self.hbox, self.hbox.body, hd, self.box, self.frame, self.hint] + \
-            list(hd.winfo_children()) + self.bars + \
-            [x for r in self.rows for x in r] + [c for r in self.rows for c in r[0].winfo_children()]
+        widgets = [w, self.box, self.frame, self.hint] + [x for r in self.rows for x in r]
         for wd in widgets:
             wd.bind("<ButtonPress-1>", self._press)
             wd.bind("<B1-Motion>", self._motion)
@@ -1205,7 +1170,7 @@ class Overlay:
         for r in self.rows:
             r[0].pack_forget()
         if not self.locked:
-            self.hint.pack(anchor="w", pady=(0, 3))
+            self.hint.pack()
         for i in self.shown:
             self.rows[i][0].pack(fill="x")
 
@@ -1213,9 +1178,7 @@ class Overlay:
         self.locked = locked
         if not self.win:
             return
-        line = BORDER if locked else ORANGE
-        self.box.set_outline(line)
-        self.hbox.set_outline(line)
+        self.box.set_outline(LINE if locked else ORANGE)
         self.vis = None
         with lock:
             self._layout()
@@ -1260,55 +1223,38 @@ class Overlay:
         if not self.win:
             return
         self._layout()
-        a = self.app
-        # header
-        self.h_gems.configure(text=f"{GEMS['daily']:,}")
-        soon = [s for s in slots[:a.n] if s.gatherer and s.gather_due
-                and s.status in ("gathering", "ready")]
-        if soon:
-            s = min(soon, key=lambda s: s.gather_due)
-            left = s.gather_due - now
-            self.h_next.configure(text=f"next {s.short}", fg=TEXT)
-            self.h_time.configure(text=short(left) if left > 0 else "NOW",
-                                  fg=RED if s.status == "ready" else WHITE)
-        else:
-            self.h_next.configure(text="no gathers", fg=MUTED)
-            self.h_time.configure(text="")
         if not self.vis:
             row, ic, n, t = self.rows[0]
-            ic.configure(image=a.status_img("empty", 10))
-            n.configure(fg=MUTED, text="Scan to see your marches")
-            t.configure(text="")
-            self.bars[0].set(0, None)
+            row.configure(bg=BG)
+            ic.configure(bg=BG, image=self.app.status_img("empty", 12))
+            n.configure(bg=BG, fg=TEXT, text="-- scan --")
+            t.configure(bg=BG, text="")
             return
+        cols = {"idle": TEXT, "walking": ORANGE, "returning": BLUE, "update": GOLD,
+                "gathering": GREEN, "ready": RED}
         blink = tick_n % 4 < 2
         for i in self.vis:
             s = slots[i]
             row, ic, n, t = self.rows[i]
-            bg = (FLASH if s.status == "ready" and blink else
-                  FLASH_UPD if s.status == "update" and blink else CARD)
-            if bg != self.row_bg[i]:
-                recolor(row, self.row_bg[i], bg)
-                self.row_bg[i] = bg
-            col = self.COLS.get(s.status, MUTED)
+            bg = BG
+            if s.status == "ready" and blink:
+                bg = FLASH
+            elif s.status == "update" and blink:
+                bg = FLASH_UPD
+            row.configure(bg=bg)
             done = s.status == "ready" and s.gather_due and s.gather_due <= now   # shows NOW
-            ic.configure(image=a.status_img("done" if done else s.status, 10))
-            n.configure(fg=WHITE if s.status != "idle" else MUTED, text=s.short[:12])
-            frac = None
+            ic.configure(bg=bg, image=self.app.status_img("done" if done else s.status, 12))
+            n.configure(bg=bg, fg=cols[s.status], text=s.short[:9])
             if s.status in ("walking", "returning") and s.walk_due:
-                left = s.walk_due - now
-                t.configure(text=short(left), fg=col)
-                frac = left / max(1.0, s.walk_due - (s.start or now))
+                t.configure(bg=bg, text=short(s.walk_due - now), fg=cols[s.status])
             elif s.status == "update":
-                t.configure(text="SCAN", fg=GOLD)
+                t.configure(bg=bg, text="SCAN", fg=GOLD)
             elif s.gather_due:
                 left = s.gather_due - now
-                t.configure(text=short(left) if left > 0 else "NOW",
+                t.configure(bg=bg, text=short(left) if left > 0 else "NOW",
                             fg=RED if s.status == "ready" else WHITE)
-                frac = left / max(1.0, s.gather_due - (s.start or now))
             else:
-                t.configure(text="--:--", fg=MUTED)
-            self.bars[i].set(frac or 0, col if frac is not None else None)
+                t.configure(bg=bg, text="--:--", fg=TEXT)
 
 
 def version_tuple(v):
