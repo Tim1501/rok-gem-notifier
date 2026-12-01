@@ -137,6 +137,9 @@ DONORS_FILE = "donors.json"               # last list downloaded, for offline us
 CHANGELOG = [
     ("1.0.14", "2026-12-01", [
         "New minimise, maximise and close buttons in the app's own style",
+        "Compact new layout: tabs in the title bar, tiles and a right-hand column",
+        "Right column on every tab: next resend, up next, gems and the log",
+        "Donate, bug report and Discord moved to Settings > Help & support",
     ]),
     ("1.0.13", "2026-11-27", [
         "Log keeps a history with times: scroll back, or Clear it",
@@ -2022,8 +2025,8 @@ class App:
         root.configure(bg=BG)
         dark_titlebar(root, TITLEBAR)
         self.hwnd = None if demo == "native" else custom_chrome(root)
-        root.geometry("1280x900")
-        root.minsize(1120, 620)
+        root.geometry("1200x720")
+        root.minsize(1100, 600)
 
         self.demo = demo
         cfg = {} if demo else load_settings()     # command-line options win over saved ones
@@ -2100,24 +2103,23 @@ class App:
     # ---------- layout
     def build(self):
         self.build_titlebar(self.root)
-        self.build_topbar(self.root)
-        side = tk.Frame(self.root, bg=SIDEBAR, width=236)
-        side.pack(side="left", fill="y")
+        tk.Frame(self.root, bg=BORDER, height=1).pack(side="top", fill="x")
+        side = tk.Frame(self.root, bg=BG, width=280)          # right column: next, up next, gems, log
+        side.pack(side="right", fill="y")
         side.pack_propagate(False)
-        tk.Frame(self.root, bg=BORDER, width=1).pack(side="left", fill="y")
+        tk.Frame(self.root, bg=BORDER, width=1).pack(side="right", fill="y")
         main = tk.Frame(self.root, bg=BG)
         main.pack(side="left", fill="both", expand=True)
-        tk.Frame(main, bg=BG, height=20).pack(fill="x")
+        tk.Frame(main, bg=BG, height=14).pack(fill="x")
         self.build_update_bar(main)
-        self.build_log(main)
         self.content = tk.Frame(main, bg=BG)
-        self.content.pack(fill="both", expand=True, padx=(28, 14), pady=(0, 14))
-        # one page per menu item; only the page on screen is shown
+        self.content.pack(fill="both", expand=True, padx=(16, 6), pady=(0, 12))
+        self.build_side(side)
+        # one page per tab; only the page on screen is shown
         self.sec, self.pages, self.page = {}, {}, None
         for key in ("marches", "times", "settings", "news", "board"):
             self.pages[key] = Scroll(self.content, BG)
         self.scroll, self.board = self.pages["marches"], self.pages["board"]   # older names
-        self.build_sidebar(side)
         self.build_marches(self.pages["marches"].body)
         self.build_times(self.pages["times"].body)
         self.build_settings(self.pages["settings"].body)
@@ -2126,131 +2128,148 @@ class App:
         self.root.bind_all("<MouseWheel>", lambda e: self.pages[self.page].wheel(e))
         self.show_page("marches", fetch=False)
 
-    def build_sidebar(self, sd):
-        self.nav = {}
+    def card(self, parent, title, pad=(14, 10), fill="x", expand=False, pady=(0, 10)):
+        """Compact card with a small grey title (Rabbit style). Returns (body, header)."""
+        box = Box(parent, CARD, radius=8, pad=pad, outline=BORDER)
+        box.pack(fill=fill, expand=expand, pady=pady)
+        head = tk.Frame(box.body, bg=CARD)
+        head.pack(fill="x")
+        self.label(head, title, MUTED, 9).pack(side="left")
+        return box.body, head
 
-        from PIL import ImageTk
-        self._trophy = ImageTk.PhotoImage(make_trophy(16, TROPHY_RED))
-        self.nav_col = {}           # key: (text colour, icon colour, hover fill)
+    def build_side(self, sd):
+        """Right column, on every tab: next resend, up next, gems and the log."""
+        col = tk.Frame(sd, bg=BG)
+        col.pack(fill="both", expand=True, padx=12, pady=(14, 12))
 
-        def group(title, items, top):
-            self.label(sd, title, MUTED, 8, "semi").pack(anchor="w", padx=20, pady=(top, 6))
-            for key, ic, name, tip, col in items:
-                fg, ifg = (col, col) if col else (OFFWHITE, TEXT)
-                hov = mix(col, SIDEBAR, .14) if col else GROUP
-                self.nav_col[key] = (fg, ifg, hov)
-                self.nav[key] = Pill(sd, name, glyph(ic) if ic else "",
-                                     lambda k=key: self.show_page(k), fill=SIDEBAR, hover=hov,
-                                     fg=fg, icon_fg=ifg, h=36, size=10, width=204, radius=6,
-                                     anchor="w", padx=12, kind="head", tip=tip, iconbox=18,
-                                     img=self._trophy if key == "board" else None)
-                self.nav[key].pack(padx=16, pady=1, anchor="w")
+        b, h = self.card(col, "Next resend")
+        self.nx_when = self.label(h, "", MUTED, 8)
+        self.nx_when.pack(side="right")
+        self.nx_name = self.label(b, "-", WHITE, 14, "head", anchor="w")
+        self.nx_name.pack(fill="x", pady=(4, 0))
+        row = tk.Frame(b, bg=CARD)
+        row.pack(fill="x")
+        self.nx_time = self.label(row, "", WHITE, 12, "head")
+        self.nx_time.pack(side="left")
+        self.nx_mine = self.label(row, "", TEXT, 8)
+        self.nx_mine.pack(side="left", padx=(8, 0), pady=(3, 0))
+        self.nx_bar = tk.Canvas(b, bg=CARD, height=5, highlightthickness=0, bd=0)
+        self.nx_bar.pack(fill="x", pady=(8, 0))
+        self.nx_bar.bind("<Configure>", lambda e: self.paint_segments(force=True))
+        self._seg = None
+        Tip(self.nx_bar, "One block per march: green gathering, orange marching, blue returning, "
+                         "red resend, yellow scan now, grey idle")
 
-        group("MENU", (("marches", "walk", "Marches", None, None),
-                       ("times", "timer", "Gather Times", None, None),
-                       ("settings", "settings", "Settings", None, None)), 20)
-        group("COMMUNITY", (("news", "news", "What's New", "Every update, newest first",
-                             NEWS_YELLOW),
-                            ("board", None, "Top Donators", "Everyone who supports the app",
-                             TROPHY_RED)), 18)
-        self.set_nav("marches")
+        b, h = self.card(col, "Up next")
+        self.up_rows = []
+        for _ in range(4):
+            r = tk.Frame(b, bg=CARD)
+            dot = self.label(r, "\u25cf", MUTED, 8)
+            dot.pack(side="left")
+            nm = self.label(r, "", WHITE, 9, anchor="w")
+            nm.pack(side="left", padx=(6, 0))
+            tm = self.label(r, "", TEXT, 9, "med")
+            tm.pack(side="right")
+            self.up_rows.append((r, dot, nm, tm))
+        self.up_empty = self.label(b, "No timers yet - press Scan", MUTED, 9, anchor="w")
+        self.up_empty.pack(fill="x", pady=(4, 0))
 
-        foot = tk.Frame(sd, bg=SIDEBAR)
-        foot.pack(side="bottom", fill="x", padx=16, pady=(0, 16))
-        self.label(foot, "HOTKEYS", MUTED, 8, "semi").pack(anchor="w", padx=4, pady=(0, 6))
-        keys = tk.Frame(foot, bg=SIDEBAR)
-        keys.pack(fill="x", pady=(0, 14))
-        self.key_chips = {}
-        for action, what in HOTKEY_ACTIONS:
-            self.key_chips[action] = Pill(keys, f"{key_label(self.keys[action])} {what}", h=24,
-                                          size=8, padx=8, fill=FIELD, fg=TEXT, kind="med")
-            self.key_chips[action].pack(side="left", padx=(0, 5))
-        Pill(foot, "Donate", glyph("heart"), self.donate, fill=DONATE, hover=DONATE_HI,
-             fg=WHITE, icon_fg=PINK, h=34, size=9, width=204, outline=DONATE_LINE,
-             tip="Like the app? Support it on PayPal").pack(anchor="w", pady=(0, 6))
-        Pill(foot, "Generate Bug Report", glyph("bug"), self.report_bug, fill=FIELD, hover=FIELD_HI,
-             fg=WHITE, icon_fg=TEXT, h=34, size=9, width=204,
-             tip="Saves one zip on your Desktop with the error log, your settings and the last "
-                 "failed scan. Send it on Discord with a short description of the problem."
-             ).pack(anchor="w", pady=(0, 12))
-        self.label(foot, "Found a bug? Contact", MUTED, 8).pack(anchor="w", padx=4)
-        bug = self.label(foot, f"@{DISCORD_NAME} on Discord", DISCORD, 9, "semi", cursor="hand2")
-        bug.pack(anchor="w", padx=4)
-        bug.bind("<Button-1>", lambda e: self.copy_discord())
-        Tip(bug, "Click to copy the Discord name")
-
-    def build_topbar(self, root):
-        """Thin live strip along the top (like kingshot.net): status, gems, next resend, clock."""
-        tk.Frame(root, bg=BORDER, height=1).pack(side="top", fill="x")
-        bar = tk.Frame(root, bg=TOPBAR, height=34)
-        bar.pack(side="top", fill="x")
-        bar.pack_propagate(False)
-        tk.Frame(root, bg=BORDER, height=1).pack(side="top", fill="x")
-        self.tb, self.tb_mark = {}, {}
-
-        def item(key, mark, mark_fg, name, side="left", tip=None, mark_font=None):
-            f = tk.Frame(bar, bg=TOPBAR)
-            f.pack(side=side, padx=(20, 0) if side == "left" else (0, 20))
-            parts = []
-            if mark:
-                m = self.label(f, mark, mark_fg, 8)
-                if mark_font:
-                    m.configure(font=mark_font)
-                m.pack(side="left", padx=(0, 6))
-                parts.append(m)
-            n = self.tb_mark[key] = self.label(f, name, MUTED, 9)
-            n.pack(side="left")
-            v = self.tb[key] = self.label(f, "", WHITE, 9, "semi")
-            v.pack(side="left", padx=(6, 0))
-            if tip:
-                Tip(f, tip, (n, v, *parts))      # one tooltip for the whole item
-
-        ok = self.hotkeys_ok
-        f = tk.Frame(bar, bg=TOPBAR)
-        f.pack(side="left", padx=(18, 4))
-        self.label(f, "●", GREEN if ok else RED, 8).pack(side="left", padx=(0, 6))
-        live = self.label(f, "Live" if ok else "Hotkeys off", WHITE, 9, "semi")
-        live.pack(side="left")
-        Tip(live, (lambda: " / ".join(key_label(k) for k in self.keys.values())
-                   + " work everywhere, even in the game") if ok else
-            "Hotkeys could not be registered - run the app as administrator")
+        b, h = self.card(col, "Gems")
+        self.gem_reset = self.label(h, "", MUTED, 8)
+        self.gem_reset.pack(side="right")
+        Tip(self.gem_reset, "The Today counter starts again at midnight")
+        g = tk.Frame(b, bg=CARD)
+        g.pack(fill="x", pady=(4, 0))
         gem_tip = ("Gem Mine level x = x*10 gems per finished gather (L1 10 ... L4 40).\n"
                    "Commander talents and buffs are not counted.")
-        item("total", "◆", GEM_RED, "Total gems", tip=gem_tip)
-        item("today", "◆", GEM_RED, "Today", tip=gem_tip)
-        item("next", glyph("timer"), TEXT, "Next resend", mark_font=icon_font(9),
-             tip="The gather that ends first, and how long it has left")
-        item("clock", "", "", time.strftime("%a"), side="right")
-        item("reset", "", "", "Today resets in", side="right",
-             tip="The Today gem counter starts again at midnight")
-        self.label(bar, f"v{APP_VERSION}", MUTED, 9).pack(side="right", padx=(0, 20))
+        self.tb = {}
+        for key, name, size in (("today", "today", 16), ("total", "all time", 11)):
+            f = tk.Frame(g, bg=CARD)
+            f.pack(anchor="w")
+            m = self.label(f, "\u25c6", GEM_RED, 8)
+            m.pack(side="left", padx=(0, 5))
+            v = self.tb[key] = self.label(f, "0", WHITE, size, "head")
+            v.pack(side="left")
+            n = self.label(f, name, MUTED, 8)
+            n.pack(side="left", padx=(5, 0), pady=(4, 0))
+            Tip(f, gem_tip, (m, v, n))
+        self.build_log(col)
 
-    def paint_topbar(self, now):
+    def paint_side(self, now):
+        """Right column: gems, the next gather to end, the next few timers, march blocks."""
         self.tb["total"].configure(text=f"{GEMS['total']:,}")
         self.tb["today"].configure(text=f"{GEMS['daily']:,}")
-        soon = [s for s in slots[:self.n] if s.gatherer and s.gather_due
-                and s.status in ("gathering", "ready")]
+        t = time.localtime(now)
+        mid = 86400 - (t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
+        self.gem_reset.configure(text=f"resets in {mid // 3600}h {mid % 3600 // 60:02d}m")
+        act = [s for s in slots[:self.n] if s.gatherer]
+        soon = [s for s in act if s.gather_due and s.status in ("gathering", "ready")]
         if soon:
             s = min(soon, key=lambda s: s.gather_due)
             left = s.gather_due - now
-            self.tb["next"].configure(text=f"{s.short}  {short(left) if left > 0 else 'NOW'}",
-                                      fg=RED if s.status == "ready" else WHITE)
+            ready = s.status == "ready"
+            self.nx_name.configure(text=s.full)
+            self.nx_time.configure(text=fmt(left) if left > 0 else "NOW", fg=RED if ready else WHITE)
+            self.nx_mine.configure(text=s.last_target or "")
+            self.nx_when.configure(text="resend now!" if ready else "gathering",
+                                   fg=RED if ready else GREEN)
         else:
-            self.tb["next"].configure(text="-", fg=MUTED)
-        t = time.localtime(now)
-        mid = 86400 - (t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
-        self.tb["reset"].configure(text=f"{mid // 3600}h {mid % 3600 // 60:02d}m")
-        self.tb["clock"].configure(text=time.strftime("%H:%M:%S", t))
-        self.tb_mark["clock"].configure(text=time.strftime("%a", t))
+            self.nx_name.configure(text="Nothing gathering")
+            self.nx_time.configure(text="", fg=WHITE)
+            self.nx_mine.configure(text="")
+            self.nx_when.configure(text="", fg=MUTED)
+        due = []
+        for s in act:
+            if s.status in ("walking", "returning") and s.walk_due:
+                due.append((s.walk_due, s))
+            elif s.status in ("gathering", "ready") and s.gather_due:
+                due.append((s.gather_due, s))
+        due.sort(key=lambda d: d[0])
+        cols = {"walking": ORANGE, "returning": BLUE, "gathering": GREEN, "ready": RED}
+        for k, (r, dot, nm, tm) in enumerate(self.up_rows):
+            if k < len(due):
+                when, s = due[k]
+                left = when - now
+                dot.configure(fg=cols.get(s.status, MUTED))
+                nm.configure(text=s.short or s.full)
+                tm.configure(text=short(left) if left > 0 else "now")
+                if not r.winfo_manager():
+                    r.pack(fill="x", pady=(3, 0), before=self.up_empty)
+            elif r.winfo_manager():
+                r.pack_forget()
+        if due:
+            self.up_empty.pack_forget()
+        elif not self.up_empty.winfo_manager():
+            self.up_empty.pack(fill="x", pady=(4, 0))
+        self.paint_segments()
+
+    def paint_segments(self, force=False):
+        """One small block per march in its status colour (like Rabbit's march blocks)."""
+        cols = {"walking": ORANGE, "returning": BLUE, "gathering": GREEN, "ready": RED,
+                "update": GOLD}
+        state = tuple(cols.get(s.status, FIELD_HI) if s.gatherer else FIELD
+                      for s in slots[:self.n])
+        w = self.nx_bar.winfo_width()
+        if (state, w) == self._seg and not force or w < 10:
+            return
+        self._seg = (state, w)
+        c = self.nx_bar
+        c.delete("all")
+        gap, n = 4, max(1, len(state))
+        bw = (w - gap * (n - 1)) / n
+        self._segimg = []
+        for i, col in enumerate(state):
+            im = rr(max(2, int(bw)), 5, 2, col)
+            self._segimg.append(im)
+            c.create_image(i * (bw + gap), 0, image=im, anchor="nw")
 
     def set_nav(self, key):
-        """Highlight the menu item of the page on screen."""
-        for k, p in self.nav.items():
+        """Underline the tab of the page on screen."""
+        for k, t in self.nav.items():
             on = k == key
-            fg, ifg, hov = self.nav_col[k]
-            coloured = fg != OFFWHITE
-            p.set(fill=(hov if coloured else GROUP) if on else SIDEBAR,
-                  icon_fg=ifg if coloured else ACCENT if on else TEXT)
+            col = t["col"]
+            t["lb"].configure(fg=(col or WHITE) if on else (mix(col, TITLEBAR, .75) if col else TEXT))
+            t["ul"].configure(bg=(col or ACCENT) if on else TITLEBAR)
 
     # ---------- hotkeys
     def register_hotkeys(self):
@@ -2408,22 +2427,24 @@ class App:
         self.set_result(f"COPIED: {DISCORD_NAME} - paste it in Discord to report a bug")
 
     # ---------- pages
-    def page_head(self, parent, key, chip, title, desc, wrap=720):
-        """Page header card (kingshot.net style): small chip, big title, one-line description.
-        Returns the frame on the right for the page's own buttons."""
-        box = Box(parent, CARD, radius=10, pad=(24, 18), outline=BORDER)
-        box.pack(fill="x", pady=(0, 16))
-        b = box.body
-        right = tk.Frame(b, bg=CARD)
-        right.pack(side="right", anchor="n")
-        left = tk.Frame(b, bg=CARD)
+    def page_head(self, parent, key, chip, title, desc, wrap=620):
+        """Compact page header: title and chip on one line, a short grey description under it,
+        the page's own buttons on the right."""
+        box = tk.Frame(parent, bg=BG)
+        box.pack(fill="x", pady=(0, 10))
+        b = box
+        right = tk.Frame(b, bg=BG)
+        right.pack(side="right", anchor="center")
+        left = tk.Frame(b, bg=BG)
         left.pack(side="left", fill="x", expand=True)
-        ch = Pill(left, chip, h=22, size=8, padx=10, fill=FIELD, fg=TEXT, kind="med")
-        ch.pack(anchor="w")
-        ttl = self.label(left, title, WHITE, 18, "head", anchor="w")
-        ttl.pack(anchor="w", pady=(8, 0))
-        d = self.label(left, desc, TEXT, 10, anchor="w", justify="left", wraplength=wrap)
-        d.pack(anchor="w", pady=(2, 0))
+        top = tk.Frame(left, bg=BG)
+        top.pack(anchor="w")
+        ttl = self.label(top, title, WHITE, 13, "head", anchor="w")
+        ttl.pack(side="left")
+        ch = Pill(top, chip, h=20, size=8, padx=8, fill=FIELD, fg=TEXT, kind="med")
+        ch.pack(side="left", padx=(10, 0))
+        d = self.label(left, desc, MUTED, 9, anchor="w", justify="left", wraplength=wrap)
+        d.pack(anchor="w", pady=(1, 0))
         self.sec[key] = {"box": box, "title": ttl, "chip": ch, "desc": d, "left": left,
                          "right": right}
         return right
@@ -2431,12 +2452,12 @@ class App:
     def subhead(self, parent, text, count=None):
         """Section heading on the page background, with an optional count chip."""
         f = tk.Frame(parent, bg=BG)
-        f.pack(fill="x", pady=(2, 10))
-        self.label(f, text, WHITE, 12, "head").pack(side="left")
+        f.pack(fill="x", pady=(2, 6))
+        self.label(f, text, TEXT, 10, "head").pack(side="left")
         chip = None
         if count is not None:
-            chip = Pill(f, str(count), h=20, size=8, padx=8, fill=FIELD, fg=TEXT, kind="med")
-            chip.pack(side="left", padx=(10, 0))
+            chip = Pill(f, str(count), h=18, size=7, padx=7, fill=FIELD, fg=TEXT, kind="med")
+            chip.pack(side="left", padx=(8, 0))
         return f, chip
 
     def divider(self, parent):
@@ -2472,33 +2493,33 @@ class App:
         self.subhead(parent, "Versions", len(CHANGELOG))
         self.news_cards = []
         for n, (ver, date, items) in enumerate(CHANGELOG):
-            box = Box(parent, CARD, radius=10, pad=(22, 16),
+            box = Box(parent, CARD, radius=8, pad=(16, 10),
                       outline=ACCENT_LINE if n == 0 else BORDER)
-            box.pack(fill="x", pady=(0, 10))
+            box.pack(fill="x", pady=(0, 8))
             b = box.body
-            b.columnconfigure(0, minsize=170)
+            b.columnconfigure(0, minsize=130)
             b.columnconfigure(1, weight=1)
             left = tk.Frame(b, bg=CARD)
             left.grid(row=0, column=0, sticky="nw")
-            self.label(left, f"v{ver}", WHITE, 14, "head").pack(anchor="w")
-            self.label(left, date, MUTED, 9).pack(anchor="w")
+            self.label(left, f"v{ver}", WHITE, 12, "head").pack(anchor="w")
+            self.label(left, date, MUTED, 8).pack(anchor="w")
             if n == 0:
                 Pill(left, "Latest", h=20, size=8, padx=8, fill=ACCENT_SOFT, fg=ACCENT,
-                     outline=ACCENT_LINE, kind="med").pack(anchor="w", pady=(8, 0))
+                     outline=ACCENT_LINE, kind="med").pack(anchor="w", pady=(6, 0))
             right = tk.Frame(b, bg=CARD)
             right.grid(row=0, column=1, sticky="nwe")
             for it in items:
                 row = tk.Frame(right, bg=CARD)
-                row.pack(fill="x", pady=2)
-                self.label(row, "\u2022", ACCENT, 10).pack(side="left", anchor="n")
-                self.label(row, it, TEXT, 10, wraplength=600, justify="left", anchor="w"
+                row.pack(fill="x", pady=1)
+                self.label(row, "\u2022", ACCENT, 9).pack(side="left", anchor="n")
+                self.label(row, it, TEXT, 9, wraplength=560, justify="left", anchor="w"
                            ).pack(side="left", padx=(8, 0), fill="x")
             self.news_cards.append(box)
 
     def build_titlebar(self, root):
         """The app's own title bar: name, Scan, tool buttons and the window buttons.
         Drag it to move the window (snapping works), double-click to maximise."""
-        H = 44
+        H = 40
         bar = self.tbar = tk.Frame(root, bg=TITLEBAR, height=H)
         bar.pack(side="top", fill="x")
         bar.pack_propagate(False)
@@ -2510,18 +2531,42 @@ class App:
 
         left = tk.Frame(bar, bg=TITLEBAR)
         left.pack(side="left", padx=(14, 0))
-        self._logo_tb = self.logo(22)
+        self._logo_tb = self.logo(20)
         lg = tk.Label(left, image=self._logo_tb, bg=TITLEBAR)
         lg.pack(side="left")
         a = self.label(left, "ROK Gem", WHITE, 11, "head")
-        a.pack(side="left", padx=(10, 0))
+        a.pack(side="left", padx=(8, 0))
         b = self.label(left, "Notifier", TITLE_RED, 11, "head")
         b.pack(side="left", padx=(4, 0))
-        c = self.label(left, "by ChanaMasala", MUTED, 9)
-        c.pack(side="left", padx=(10, 0), pady=(2, 0))
+        c = self.label(left, "by ChanaMasala", MUTED, 8)
+        c.pack(side="left", padx=(6, 0), pady=(2, 0))
         for w in (bar, left, lg, a, b, c):              # grab anywhere on the bar to move
             w.bind("<ButtonPress-1>", self._tb_drag)
             w.bind("<Double-Button-1>", lambda e: self.toggle_max())
+
+        # tabs (like Rabbit): the page on screen is underlined
+        from PIL import ImageTk
+        self._trophy = ImageTk.PhotoImage(make_trophy(14, TROPHY_RED))
+        tabs = tk.Frame(bar, bg=TITLEBAR)
+        tabs.pack(side="left", fill="y", padx=(10, 0))
+        self.nav = {}
+        for key, name, col, tip in (("marches", "Marches", None, None),
+                                    ("times", "Gather Times", None, None),
+                                    ("settings", "Settings", None, None),
+                                    ("news", "What's New", NEWS_YELLOW, "Every update, newest first"),
+                                    ("board", "Top Donators", TROPHY_RED, "Everyone who supports the app")):
+            f = tk.Frame(tabs, bg=TITLEBAR)
+            f.pack(side="left", fill="y")
+            ul = tk.Frame(f, bg=TITLEBAR, height=2)
+            ul.pack(side="bottom", fill="x", padx=6)
+            lb = tk.Label(f, text=name, bg=TITLEBAR, fg=TEXT, font=font(10, "med"), padx=7,
+                          cursor="hand2", image=self._trophy if key == "board" else "",
+                          compound="left")
+            lb.pack(fill="y", expand=True)
+            lb.bind("<ButtonRelease-1>", lambda e, k=key: self.show_page(k))
+            if tip:
+                Tip(lb, tip)
+            self.nav[key] = {"lb": lb, "ul": ul, "col": col}
 
         # window buttons: same rounded style as the app's buttons, drawn icons
         from PIL import ImageTk
@@ -2531,19 +2576,19 @@ class App:
         for key, cmd, tip, hov in (("close", self.quit_app, "Close", CLOSE_HOVER),
                                    ("max", self.toggle_max, "Maximise", FIELD_HI),
                                    ("min", self.minimize, "Minimise", FIELD_HI)):
-            b = Pill(bar, "", "", cmd, fill=FIELD, hover=hov, h=30, width=34,
+            b = Pill(bar, "", "", cmd, fill=FIELD, hover=hov, h=28, width=32,
                      outline=EDGE, img=self._wicons[(key, False)],
                      img_hover=self._wicons[(key, True)], tip=tip)
-            b.pack(side="right", padx=(0, 12 if key == "close" else 6))
+            b.pack(side="right", padx=(0, 8 if key == "close" else 4))
             self.win_btns[key] = b
-        tk.Frame(bar, bg=BORDER, width=1).pack(side="right", fill="y", pady=12, padx=(8, 8))
+        tk.Frame(bar, bg=BORDER, width=1).pack(side="right", fill="y", pady=12, padx=(6, 6))
 
         # app buttons
         self.scan_btn = Pill(bar, "Scan", glyph("scan"), self.start_scan, fill=ACCENT,
-                             fg=ON_ACCENT, hover=ACCENT_HI, h=30, size=9, padx=16,
+                             fg=ON_ACCENT, hover=ACCENT_HI, h=28, size=9, padx=14,
                              tip=lambda: f"Read the Troops list on screen ({key_label(self.keys['scan'])})")
         self.scan_btn.pack(side="right")
-        btn = dict(h=30, width=32, fill=FIELD, hover=FIELD_HI, size=9, fg=WHITE)
+        btn = dict(h=28, width=30, fill=FIELD, hover=FIELD_HI, size=9, fg=WHITE)
         self.tray_btn = Pill(bar, "", glyph("tray"), self.minimize_to_tray,
                              tip="Hide to the system tray (timers keep running)", **btn)
         self.ov_btn = Pill(bar, "", glyph("overlay"), self.toggle_overlay,
@@ -2555,7 +2600,13 @@ class App:
                               tip=lambda: f"Clear all timers ({key_label(self.keys['clear'])})",
                               **dict(btn, icon_fg=RED))
         for b in (self.tray_btn, self.ov_btn, self.move_btn, self.clear_btn):
-            b.pack(side="right", padx=(0, 6))
+            b.pack(side="right", padx=(0, 4))
+        ok = self.hotkeys_ok                           # hotkey status, like Rabbit's "Running"
+        live = self.label(bar, "\u25cf", GREEN if ok else RED, 10)
+        live.pack(side="right", padx=(0, 6))
+        Tip(live, (lambda: "Live: " + " / ".join(key_label(k) for k in self.keys.values())
+                   + " work everywhere, even in the game") if ok else
+            "Hotkeys off - they could not be registered. Run the app as administrator.")
         self.root.bind("<Configure>", self._win_state, add="+")
 
     def _tb_drag(self, e):
@@ -2585,12 +2636,12 @@ class App:
             "It might take a while for me to update the list since I do it manually, but thanks "
             "again :p")
         Pill(right, "Donate", glyph("heart"), self.donate, fill=DONATE, hover=DONATE_HI,
-             fg=WHITE, icon_fg=PINK, h=34, size=9, padx=16, outline=DONATE_LINE,
+             fg=WHITE, icon_fg=PINK, h=28, size=9, padx=14, outline=DONATE_LINE,
              tip="Support the app on PayPal").pack()
         hd, self.board_count = self.subhead(b, "Leaderboard", 0)
-        self.board_note = self.label(hd, "", MUTED, 9)
+        self.board_note = self.label(hd, "", MUTED, 8)
         self.board_note.pack(side="right")
-        card = Box(b, CARD, radius=10, pad=(0, 4), outline=BORDER)
+        card = Box(b, CARD, radius=8, pad=(0, 2), outline=BORDER)
         card.pack(fill="x")
         self.board_list = card.body
         self._medals = {}
@@ -2655,7 +2706,7 @@ class App:
         for rank, (name, amount, msg) in enumerate(donors, 1):
             if rank > 1:
                 self.divider(self.board_list).pack(fill="x", padx=20)
-            rb = tk.Frame(self.board_list, bg=CARD, padx=20, pady=6)     # one compact line
+            rb = tk.Frame(self.board_list, bg=CARD, padx=16, pady=4)     # one compact line
             rb.pack(fill="x")
             tk.Label(rb, image=self.medal(rank), bg=CARD, bd=0).pack(side="left", padx=(0, 12))
             self.label(rb, name, CROWNS[rank][0] if rank in CROWNS else WHITE, 11, "head",
@@ -2665,38 +2716,31 @@ class App:
             self.label(rb, fmt_money(cur, amount), GREEN, 11, "head").pack(side="right")
 
     def build_update_bar(self, m):
-        self.upd_box = Box(m, ACCENT_SOFT, radius=10, pad=(18, 10), outline=ACCENT_LINE)
+        self.upd_box = Box(m, ACCENT_SOFT, radius=8, pad=(14, 8), outline=ACCENT_LINE)
         ub = self.upd_box.body
         self.icon(ub, "sync", ACCENT, 13).pack(side="left")
         self.upd_text = self.label(ub, "", WHITE, 10, "semi", anchor="w")
         self.upd_text.pack(side="left", padx=(10, 0))
         Tip(self.upd_text, lambda: self.update_rel and self.update_rel["notes"])
-        Pill(ub, "Later", "", lambda: self.upd_box.pack_forget(), h=32, size=9, fill=FIELD,
+        Pill(ub, "Later", "", lambda: self.upd_box.pack_forget(), h=28, size=9, fill=FIELD,
              hover=FIELD_HI).pack(side="right")
-        self.upd_go = Pill(ub, "Update now", "", self.start_update, h=32, size=9, fill=ACCENT,
+        self.upd_go = Pill(ub, "Update now", "", self.start_update, h=28, size=9, fill=ACCENT,
                            hover=ACCENT_HI, fg=ON_ACCENT)
         self.upd_go.pack(side="right", padx=(0, 8))
 
     def build_log(self, m):
-        box = Box(m, CARD, radius=10, pad=(20, 12), outline=BORDER)
-        box.pack(side="bottom", fill="x", padx=(28, 28), pady=(0, 16))
-        head = tk.Frame(box.body, bg=CARD)
-        head.pack(fill="x")
-        self.icon(head, "log", TEXT, 10).pack(side="left")
-        self.label(head, "Log", WHITE, 11, "head").pack(side="left", padx=(8, 0))
-        self.label(head, "newest at the bottom - scroll for older", MUTED, 8).pack(
-            side="left", padx=(10, 0))
-        Pill(head, "Clear", "", self.clear_log, h=22, size=8, padx=10, fill=FIELD, hover=FIELD_HI,
-             fg=TEXT, kind="med", tip="Empty the log").pack(side="right")
-        t = self.result_txt = tk.Text(box.body, width=100, height=self.LOG_ROWS, bg=CARD, bd=0,
+        body, head = self.card(m, "Log", fill="both", expand=True, pady=(0, 0))
+        Pill(head, "Clear", "", self.clear_log, h=20, size=8, padx=9, fill=FIELD, hover=FIELD_HI,
+             fg=TEXT, kind="med", tip="Empty the log (newest is at the bottom)").pack(side="right")
+        t = self.result_txt = tk.Text(body, width=28, height=self.LOG_ROWS, bg=CARD, bd=0,
                                       highlightthickness=0, wrap="word", cursor="arrow",
-                                      font=font(9, "log"), takefocus=0, padx=0, pady=0,
+                                      font=font(8, "log"), takefocus=0, padx=0, pady=0,
                                       spacing1=1, state="disabled")
         t.tag_configure("time", foreground=MUTED)
-        t.tag_configure("head", foreground=GREEN, font=(F["log"], 9, "bold"))
+        t.tag_configure("head", foreground=GREEN, font=(F["log"], 8, "bold"))
         t.tag_configure("body", foreground=WHITE)
         t.tag_configure("err", foreground=RED)
-        t.pack(fill="x", pady=(6, 0))
+        t.pack(fill="both", expand=True, pady=(6, 0))
         # the wheel scrolls the log itself, not the page behind it
         t.bind("<MouseWheel>", lambda e: (t.yview_scroll(int(-e.delta / 120) * 2, "units"),
                                           "break")[1])
@@ -2709,50 +2753,73 @@ class App:
                ("action", "Needs you", ("update", "ready")))
 
     def build_marches(self, parent):
-        self.page_head(parent, "marches", "", "Marches",
-                       "Live timers for every march, read from the Troops list. Scan while marching, "
-                       "then again once gathering.")
-        st = tk.Frame(self.sec["marches"]["left"], bg=CARD)
-        st.pack(anchor="w", pady=(12, 0))
-        self.stats = {}
-        for key, name, col in (("gathering", "gathering", GREEN), ("walking", "marching", ORANGE),
-                               ("returning", "returning", BLUE), ("action", "need you", RED)):
-            f = tk.Frame(st, bg=CARD)
-            f.pack(side="left", padx=(0, 28))
-            v = self.label(f, "0", col, 16, "head")
-            v.pack(side="left")
-            self.label(f, name, TEXT, 9).pack(side="left", padx=(6, 0), pady=(6, 0))
-            self.stats[key] = v
-
+        # tiles across the top (like Rabbit's Today / Farmed / Runtime)
+        tiles = tk.Frame(parent, bg=BG)
+        tiles.pack(fill="x", pady=(0, 10))
+        self.stats, self.stat_sub = {}, {}
+        for c, (key, name, col, sub) in enumerate((
+                ("gathering", "Gathering", GREEN, "marches"),
+                ("walking", "Marching", ORANGE, "on the way"),
+                ("returning", "Returning", BLUE, "going home"),
+                ("action", "Need you", RED, "scan or resend"))):
+            tiles.columnconfigure(c, weight=1, uniform="tile")
+            box = Box(tiles, CARD, radius=8, pad=(14, 9), outline=BORDER)
+            box.grid(row=0, column=c, sticky="we", padx=(0 if c == 0 else 5, 0 if c == 3 else 5))
+            self.label(box.body, name, MUTED, 9, anchor="w").pack(fill="x")
+            v = self.label(box.body, "0", col, 16, "head", anchor="w")
+            v.pack(fill="x")
+            sl = self.label(box.body, sub, MUTED, 8, anchor="w")
+            sl.pack(fill="x")
+            self.stats[key], self.stat_sub[key] = v, sl
+        self.sec["marches"] = {}
         self.mfilter, self.mtabs, self._mlay = "all", {}, None
 
-        card = Box(parent, CARD, radius=10, pad=(0, 4), outline=BORDER)
-        card.pack(fill="x")
-        self.mlist = card.body
+        box = Box(parent, CARD, radius=8, pad=(0, 4), outline=BORDER)
+        box.pack(fill="x")
+        hd = tk.Frame(box.body, bg=CARD, padx=16, pady=6)
+        hd.pack(fill="x")
+        self.label(hd, "Marches", MUTED, 9).pack(side="left")
+        keys = tk.Frame(hd, bg=CARD)
+        keys.pack(side="right")
+        self.key_chips = {}
+        for action, what in HOTKEY_ACTIONS:             # hotkeys, as a hint
+            self.key_chips[action] = Pill(keys, f"{key_label(self.keys[action])} {what}", h=18,
+                                          size=7, padx=6, fill=FIELD, fg=TEXT, kind="med")
+            self.key_chips[action].pack(side="left", padx=(4, 0))
+        cols = tk.Frame(box.body, bg=CARD, padx=16)      # column titles
+        cols.pack(fill="x", pady=(0, 2))
+        for txt, w, anchor, side, padx in (("#", 3, "w", "left", 0), ("Commander", 20, "w", "left", 26),
+                                           ("Progress", 12, "w", "right", 0),
+                                           ("Time left", 9, "e", "right", 0),
+                                           ("Status", 10, "w", "right", 8)):
+            self.label(cols, txt, MUTED, 8, width=w, anchor=anchor).pack(side=side, padx=(padx, 0))
+        self.divider(box.body).pack(fill="x", padx=16)
+        self.mlist = tk.Frame(box.body, bg=CARD)
+        self.mlist.pack(fill="x")
         self.m_empty = self.label(self.mlist, "No marches here right now.", MUTED, 9, anchor="w",
-                                  padx=20, pady=14)
+                                  padx=16, pady=10)
         self.rows = []
         for i in range(MAX_MARCHES):
-            b = tk.Frame(self.mlist, bg=CARD, padx=20, pady=5)
+            b = tk.Frame(self.mlist, bg=CARD, padx=16, pady=3)
             w = {"box": b, "div": self.divider(self.mlist), "bg": CARD}
             w["idx"] = self.label(b, f"M{i + 1}", MUTED, 8, "semi", width=3, anchor="w")
-            w["icon"] = self.icon(b, "clock", MUTED, 11, width=2)
+            w["icon"] = self.icon(b, "clock", MUTED, 10, width=2)
             mid = tk.Frame(b, bg=CARD)                # name and details on one line
-            w["name"] = self.label(mid, "", WHITE, 10, "semi", anchor="w", width=22)
+            w["name"] = self.label(mid, "", WHITE, 9, "semi", anchor="w", width=20)
             w["name"].pack(side="left")
             sub = tk.Frame(mid, bg=CARD)
-            sub.pack(side="left", padx=(8, 0))
-            w["subl"] = [self.label(sub, "", TEXT, 9, padx=0) for _ in range(3)]
+            sub.pack(side="left", padx=(6, 0))
+            w["subl"] = [self.label(sub, "", TEXT, 8, padx=0) for _ in range(3)]
             for lb in w["subl"]:
                 lb.pack(side="left")
-            w["chip"] = Pill(b, "", h=22, size=8, width=92, fill=FIELD, fg=MUTED, kind="med")
-            w["time"] = self.label(b, "", WHITE, 11, "head", width=8, anchor="e")
-            w["bar"] = Bar(b, 120, 4)
+            w["chip"] = Pill(b, "", h=20, size=8, width=84, fill=FIELD, fg=MUTED, kind="med")
+            w["time"] = self.label(b, "", WHITE, 10, "head", width=8, anchor="e")
+            w["bar"] = Bar(b, 90, 4)
             w["idx"].grid(row=0, column=0, sticky="w")
-            w["icon"].grid(row=0, column=1, sticky="w", padx=(0, 8))
+            w["icon"].grid(row=0, column=1, sticky="w", padx=(0, 6))
             mid.grid(row=0, column=2, sticky="we")
-            w["chip"].grid(row=0, column=3, padx=(10, 8))
-            w["time"].grid(row=0, column=4, sticky="e", padx=(0, 16))
+            w["chip"].grid(row=0, column=3, padx=(8, 8))
+            w["time"].grid(row=0, column=4, sticky="e", padx=(0, 14))
             w["bar"].grid(row=0, column=5)
             b.columnconfigure(2, weight=1)
             self.rows.append(w)
@@ -2774,7 +2841,7 @@ class App:
         self.m_empty.pack_forget()
         for k, i in enumerate(vis):
             if k:
-                self.rows[i]["div"].pack(fill="x", padx=20)
+                self.rows[i]["div"].pack(fill="x", padx=16)
             self.rows[i]["box"].pack(fill="x")
         if not vis:
             self.m_empty.pack(fill="x")
@@ -2791,7 +2858,8 @@ class App:
                 on = k == self.mfilter
                 self.mtabs[k].set(text=f"{name}  {c[k]}", fill=ACCENT if on else FIELD,
                                   hover=ACCENT_HI if on else FIELD_HI)
-        self.sec["marches"]["chip"].set(text=f"{self.n} march{'es' if self.n != 1 else ''}")
+        self.stat_sub["gathering"].configure(text=f"of {self.n} march{'es' if self.n != 1 else ''}")
+        self.stat_sub["action"].configure(text="scan or resend" if c["action"] else "all good")
 
     def set_filter(self, key):
         self.mfilter = key
@@ -2813,16 +2881,16 @@ class App:
         self.smart_seg.pack(side="left")
         self.paint_times_head()
         _, self.t_count = self.subhead(parent, "Commanders", 0)
-        self.t_empty = Box(parent, CARD, radius=10, pad=(20, 16), outline=BORDER)
+        self.t_empty = Box(parent, CARD, radius=8, pad=(16, 10), outline=BORDER)
         self.label(self.t_empty.body, "No commanders yet", WHITE, 11, "head").pack(anchor="w")
         self.label(self.t_empty.body, "Scan first - every gatherer found in the Troops list "
                                       "appears here.", MUTED, 9).pack(anchor="w")
         self.t_empty.pack(fill="x")
-        self.t_card = Box(parent, CARD, radius=10, pad=(0, 4), outline=BORDER)
+        self.t_card = Box(parent, CARD, radius=8, pad=(0, 2), outline=BORDER)
         self.t_holder = self.t_card.body
         self.trows = []
         for i in range(MAX_MARCHES):
-            b = tk.Frame(self.t_holder, bg=CARD, padx=20, pady=7)
+            b = tk.Frame(self.t_holder, bg=CARD, padx=16, pady=4)
             self.label(b, f"M{i + 1}", MUTED, 8, "semi", width=3, anchor="w").pack(side="left")
             nm = self.label(b, "", WHITE, 10, "semi", width=20, anchor="w")
             nm.pack(side="left", padx=(4, 0))
@@ -2838,12 +2906,12 @@ class App:
             st.pack(side="right", padx=(0, 10))
             gph = self.label(st, "", WHITE, 12, "head")
             gph.pack(side="left")
-            unit = self.label(st, "gems/h", MUTED, 8)
+            unit = self.label(st, "/h", MUTED, 8)
             unit.pack(side="left", padx=(4, 0), pady=(3, 0))
             fast = Pill(st, "Best", h=20, size=8, padx=7, fill=ACCENT_SOFT, fg=ACCENT,
                         outline=ACCENT_LINE, kind="med",
                         tip="Most gems per hour of your gatherers")
-            note = self.label(st, "", MUTED, 8, width=9, anchor="e")
+            note = self.label(st, "", MUTED, 8, width=8, anchor="e")
             note.pack(side="left", padx=(10, 0), pady=(2, 0))
             row_i = i
             Tip(gph, lambda i=row_i: "Gems per hour at this commander's best Gem Mine level"
@@ -2887,23 +2955,23 @@ class App:
 
         def group(title):
             self.subhead(parent, title)
-            box = Box(parent, CARD, radius=10, pad=(0, 4), outline=BORDER)
-            box.pack(fill="x", pady=(0, 18))
+            box = Box(parent, CARD, radius=8, pad=(0, 2), outline=BORDER)
+            box.pack(fill="x", pady=(0, 12))
             return box.body
 
         def row(g, ic, name, desc, first=False):
             if not first:
-                self.divider(g).pack(fill="x", padx=20)
-            f = tk.Frame(g, bg=CARD, padx=20, pady=14)
+                self.divider(g).pack(fill="x", padx=16)
+            f = tk.Frame(g, bg=CARD, padx=16, pady=8)
             f.pack(fill="x")
             ctl = tk.Frame(f, bg=CARD)
             ctl.pack(side="right")
-            self.icon(f, ic, ACCENT, 12).pack(side="left", anchor="n", pady=(2, 0))
+            self.icon(f, ic, ACCENT, 11).pack(side="left", anchor="n", pady=(1, 0))
             t = tk.Frame(f, bg=CARD)
-            t.pack(side="left", padx=(12, 20), fill="x", expand=True)
-            self.label(t, name, WHITE, 10, "semi", anchor="w").pack(anchor="w")
-            self.label(t, desc, TEXT, 9, anchor="w", justify="left", wraplength=430
-                       ).pack(anchor="w", pady=(2, 0))
+            t.pack(side="left", padx=(10, 16), fill="x", expand=True)
+            self.label(t, name, WHITE, 9, "semi", anchor="w").pack(anchor="w")
+            self.label(t, desc, MUTED, 8, anchor="w", justify="left", wraplength=360
+                       ).pack(anchor="w")
             return ctl
 
         g = group("Marches & scanning")
@@ -2911,7 +2979,7 @@ class App:
                                         "first scan, then the count locks; Reset clears the slots.",
                 first=True)
         self.n_seg = Seg(c, [(i, str(i)) for i in range(1, MAX_MARCHES + 1)], self.n, self.set_n,
-                         seg_w=27, h=30)
+                         seg_w=26, h=28)
         self.n_seg.pack(side="left")
         self.reset_btn = Pill(c, "Reset", glyph("reset"), self.reset_slots, h=30, size=9, padx=10,
                               fill=FIELD, hover=FIELD_HI, tip="Clear the commander slots and scan again")
@@ -2954,6 +3022,23 @@ class App:
         Pill(c, "", glyph("reset"), self.reset_keys, h=30, width=30, size=9, fill=FIELD,
              hover=FIELD_HI, tip="Back to F8 / F9 / F10").pack(side="left")
         self.paint_keys()
+
+        g = group("Help & support")
+        c = row(g, "bug", "Found a bug?", "Generate a bug report (a zip on your Desktop) and send it "
+                                         f"to @{DISCORD_NAME} on Discord with a short description.",
+                first=True)
+        Pill(c, "Generate Bug Report", glyph("bug"), self.report_bug, h=30, size=9, padx=12,
+             fill=FIELD, hover=FIELD_HI,
+             tip="Saves one zip on your Desktop with the error log, your settings and the last "
+                 "failed scan.").pack(side="left")
+        disc = Pill(c, f"@{DISCORD_NAME}", "", self.copy_discord, h=30, size=9, padx=12,
+                    fill=FIELD, hover=FIELD_HI, fg=DISCORD, tip="Click to copy the Discord name")
+        disc.pack(side="left", padx=(6, 0))
+        c = row(g, "heart", "Support the app", "Like the app? A donation on PayPal helps me keep "
+                                               "working on it. Donators are listed on Top Donators.")
+        Pill(c, "Donate", glyph("heart"), self.donate, fill=DONATE, hover=DONATE_HI, fg=WHITE,
+             icon_fg=PINK, h=30, size=9, padx=14, outline=DONATE_LINE,
+             tip="Opens PayPal in your browser").pack(side="left")
 
     # ---------- gather times
     def gather_secs(self, i, level):
@@ -3037,7 +3122,7 @@ class App:
                 r["box"].pack_forget()
             for k, i in enumerate(vis):
                 if k:
-                    self.trows[i]["div"].pack(fill="x", padx=20)
+                    self.trows[i]["div"].pack(fill="x", padx=16)
                 self.trows[i]["box"].pack(fill="x")
             self.t_count.set(text=str(len(vis)))
             if vis:
@@ -3301,7 +3386,7 @@ class App:
         self.set_result("CLEARED: all timers reset")
         self.save_state()
 
-    LOG_ROWS = 8        # visible lines in the Log box
+    LOG_ROWS = 14       # visible lines in the Log box
     LOG_KEEP = 300      # lines kept for scrolling back
 
     def set_result(self, text, color=None):
@@ -3312,7 +3397,7 @@ class App:
         t.configure(state="normal")
         if t.index("end-1c") != "1.0":
             t.insert("end", "\n")
-        stamp = time.strftime("%H:%M:%S")
+        stamp = time.strftime("%H:%M")
         lines = text.split("\n")
         for i, ln in enumerate(lines):
             t.insert("end", (stamp if i == 0 else " " * len(stamp)) + "  ", "time")
@@ -3335,8 +3420,8 @@ class App:
         """The newest Log entry (its lines, without the times)."""
         out = []
         for ln in reversed(self.result_txt.get("1.0", "end").rstrip("\n").split("\n")):
-            out.append(ln[10:])
-            if ln[:8].strip():          # the line with the time starts the entry
+            out.append(ln[7:])
+            if ln[:5].strip():          # the line with the time starts the entry
                 break
         return "\n".join(reversed(out))
 
@@ -3609,7 +3694,7 @@ class App:
         if self.tray:
             self.keep_overlay()
         roll_day()
-        self.paint_topbar(now)
+        self.paint_side(now)
         if changed:
             self.save_state()
 
@@ -3697,7 +3782,7 @@ class App:
         self.upd_text.configure(text=f"Update available: v{rel['version']}"
                                      + (f"  -  {first[:90]}" if first else ""))
         if not self.upd_box.winfo_manager():
-            self.upd_box.pack(fill="x", padx=(28, 28), pady=(0, 14), before=self.content)
+            self.upd_box.pack(fill="x", padx=(16, 20), pady=(0, 10), before=self.content)
 
     def start_update(self):
         if self.updating or not self.update_rel:
