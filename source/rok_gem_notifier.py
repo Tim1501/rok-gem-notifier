@@ -142,6 +142,7 @@ CHANGELOG = [
         "Donate, bug report and Discord moved to Settings > Help & support",
         "\"by ChanaMasala\" and the version moved to the bottom of the right column",
         "Gems farmed box on top of the Marches page, bigger Log",
+        "Today's gathers by mine level, and today compared with yesterday",
     ]),
     ("1.0.13", "2026-11-27", [
         "Log keeps a history with times: scroll back, or Clear it",
@@ -320,6 +321,41 @@ def save_gems(note=None):
                         f"(today {GEMS['daily']}, total {GEMS['total']})\n")
     except Exception:
         pass
+
+
+_GEM_HIST = {"key": None, "day": None, "data": None}
+GEM_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) \S+\s+\+(\d+) .*?\bL(\d) Gem Mine")
+
+
+def gem_history():
+    """Gems per day and today's finished gathers by level, read from the gem log
+    (re-read only when the log changes). {"days": {date: gems}, "levels": {L: [count, gems]}}"""
+    today = time.strftime("%Y-%m-%d")
+    try:
+        st = os.stat(GEMS_LOG)
+        key = (st.st_mtime, st.st_size)
+    except OSError:
+        key = None
+    if key == _GEM_HIST["key"] and today == _GEM_HIST["day"] and _GEM_HIST["data"]:
+        return _GEM_HIST["data"]
+    days, levels = {}, {L: [0, 0] for L in LEVELS}
+    if key:
+        try:
+            with open(GEMS_LOG, encoding="utf-8", errors="ignore") as f:
+                for ln in f:
+                    m = GEM_LINE.match(ln)
+                    if not m:
+                        continue
+                    d, n, L = m.group(1), int(m.group(2)), int(m.group(3))
+                    days[d] = days.get(d, 0) + n
+                    if d == today and L in levels:
+                        levels[L][0] += 1
+                        levels[L][1] += n
+        except OSError:
+            pass
+    data = {"days": days, "levels": levels}
+    _GEM_HIST.update(key=key, day=today, data=data)
+    return data
 
 
 def roll_day():
@@ -2191,10 +2227,11 @@ class App:
 
         foot = tk.Frame(col, bg=BG)                  # credit + version, at the very bottom
         foot.pack(side="bottom", fill="x", pady=(8, 0))
+        Pill(foot, f"v{APP_VERSION}", "", h=24, size=8, padx=10, fill=FIELD, fg=MUTED,
+             kind="med", outline=EDGE, tip="The version you are running").pack(side="right")
         Pill(foot, f"by {DISCORD_NAME}", "", self.copy_discord, h=24, size=8, padx=10, fill=FIELD,
-             hover=FIELD_HI, fg=DISCORD, kind="med",
+             hover=FIELD_HI, fg=DISCORD, kind="med", width=186,
              tip="Found a bug or have an idea? Click to copy my Discord name").pack(side="left")
-        self.label(foot, f"v{APP_VERSION}", MUTED, 8).pack(side="right")
         self.build_log(col)
 
     def paint_side(self, now):
@@ -2204,6 +2241,7 @@ class App:
         t = time.localtime(now)
         mid = 86400 - (t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
         self.gem_reset.configure(text=f"resets in {mid // 3600}h {mid % 3600 // 60:02d}m")
+        self.paint_blocks()
         act = [s for s in slots[:self.n] if s.gatherer]
         soon = [s for s in act if s.gather_due and s.status in ("gathering", "ready")]
         if soon:
@@ -2244,6 +2282,31 @@ class App:
         elif not self.up_empty.winfo_manager():
             self.up_empty.pack(fill="x", pady=(4, 0))
         self.paint_segments()
+
+    def paint_blocks(self):
+        """Gathers finished today by level, and today against yesterday."""
+        h = gem_history()
+        total = 0
+        for L, (n, g) in self.gt.items():
+            cnt, gems = h["levels"][L]
+            total += cnt
+            n.configure(text=str(cnt), fg=WHITE if cnt else MUTED)
+            g.configure(text=f"{gems:,} gems")
+        self.gt_count.configure(text=f"{total} gather{'s' if total != 1 else ''}")
+        today = GEMS["daily"]
+        yday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+        y = h["days"].get(yday, 0)
+        diff = today - y
+        if y:
+            pct = diff * 100 / y
+            self.vy_pct.configure(text=f"{pct:+.0f}%", fg=GREEN if diff >= 0 else RED)
+        else:
+            self.vy_pct.configure(text="new" if today else "-", fg=GREEN if today else MUTED)
+        self.vy_diff.configure(text=f"{diff:+,} gems  ({y:,} yesterday)",
+                               fg=GREEN if diff > 0 else RED if diff < 0 else TEXT)
+        days = h["days"]
+        avg = round(sum(days.values()) / len(days)) if days else 0
+        self.vy_avg.configure(text=f"avg {avg:,} / day over {len(days)} day{'s' if len(days) != 1 else ''}")
 
     def paint_segments(self, force=False):
         """One small block per march in its status colour (like Rabbit's march blocks)."""
@@ -2605,9 +2668,9 @@ class App:
         for b in (self.tray_btn, self.ov_btn, self.move_btn, self.clear_btn):
             b.pack(side="right", padx=(0, 4))
         ok = self.hotkeys_ok                           # hotkey status, like Rabbit's "Running"
-        live = self.label(bar, "\u25cf Live" if ok else "\u25cf Hotkeys off", GREEN if ok else RED,
-                          8, "med")
-        live.pack(side="right", padx=(0, 10))
+        live = Pill(bar, "Live" if ok else "Hotkeys off", "\u25cf", h=24, size=8, padx=10,
+                    fill=FIELD, fg=GREEN if ok else RED, kind="med", outline=EDGE)
+        live.pack(side="right", padx=(0, 8))
         Tip(live, (lambda: "Live: " + " / ".join(key_label(k) for k in self.keys.values())
                    + " work everywhere, even in the game") if ok else
             "Hotkeys off - they could not be registered. Run the app as administrator.")
@@ -2758,29 +2821,79 @@ class App:
                ("action", "Needs you", ("update", "ready")))
 
     def build_marches(self, parent):
-        # Gems farmed, across the top (like Rabbit's "Farmed today")
+        # stats row: 4 equal columns - gathers today takes two, then gems, then vs yesterday
         self.stats, self.stat_sub = {}, {}
-        gb, gh = self.card(parent, "Gems farmed", pad=(16, 10), pady=(0, 10))
-        self.gem_reset = self.label(gh, "", MUTED, 8)
-        self.gem_reset.pack(side="right")
-        Tip(self.gem_reset, "The Today counter starts again at midnight")
-        g = tk.Frame(gb, bg=CARD)
-        g.pack(fill="x", pady=(4, 0))
+        row = tk.Frame(parent, bg=BG)
+        row.pack(fill="x", pady=(0, 10))
+        for c in range(4):
+            row.columnconfigure(c, weight=1, uniform="blk")
         gem_tip = ("Gem Mine level x = x*10 gems per finished gather (L1 10 ... L4 40).\n"
                    "Commander talents and buffs are not counted.")
+
+        def block(col, span, title, stretch=False):
+            box = Box(row, CARD, radius=8, pad=(14, 9), outline=BORDER, stretch=stretch)
+            box.grid(row=0, column=col, columnspan=span, sticky="nsew",
+                     padx=(0 if col == 0 else 5, 0 if col + span == 4 else 5))
+            head = tk.Frame(box.body, bg=CARD)
+            head.pack(fill="x")
+            self.label(head, title, MUTED, 9).pack(side="left")
+            return box.body, head
+
+        # gathers finished today, by mine level
+        b, h = block(0, 2, "Gathers finished today")
+        self.gt_count = self.label(h, "", MUTED, 8)
+        self.gt_count.pack(side="right")
+        lv = tk.Frame(b, bg=CARD)
+        lv.pack(fill="x", pady=(4, 0))
+        self.gt = {}
+        for k, L in enumerate(LEVELS):
+            lv.columnconfigure(k, weight=1, uniform="lvl")
+            f = tk.Frame(lv, bg=CARD)
+            f.grid(row=0, column=k, sticky="w")
+            top = tk.Frame(f, bg=CARD)
+            top.pack(anchor="w")
+            self.label(top, "\u25c6", GEM_RED if L >= 3 else TEXT, 7).pack(side="left", padx=(0, 4))
+            self.label(top, f"Level {L}", MUTED, 8).pack(side="left")
+            n = self.label(f, "0", WHITE, 15, "head", anchor="w")
+            n.pack(anchor="w")
+            g = self.label(f, "0 gems", MUTED, 8, anchor="w")
+            g.pack(anchor="w")
+            self.gt[L] = (n, g)
+        Tip(lv, "Gem Mines finished today, by level: how many, and the gems they gave")
+
+        # gems farmed
+        b, h = block(2, 1, "Gems farmed", stretch=True)
         self.tb = {}
-        for k, (key, name) in enumerate((("today", "today"), ("total", "all time"))):
-            if k:
-                tk.Frame(g, bg=BORDER, width=1).pack(side="left", fill="y", padx=22, pady=2)
-            f = tk.Frame(g, bg=CARD)
-            f.pack(side="left")
-            m = self.label(f, "◆", GEM_RED, 9)
-            m.pack(side="left", padx=(0, 7))
-            v = self.tb[key] = self.label(f, "0", WHITE, 16, "head")
-            v.pack(side="left")
-            n = self.label(f, name, MUTED, 9)
-            n.pack(side="left", padx=(7, 0), pady=(6, 0))
-            Tip(f, gem_tip, (m, v, n))
+        f = tk.Frame(b, bg=CARD)
+        f.pack(anchor="w", pady=(4, 0))
+        m = self.label(f, "\u25c6", GEM_RED, 9)
+        m.pack(side="left", padx=(0, 6))
+        v = self.tb["today"] = self.label(f, "0", WHITE, 15, "head")
+        v.pack(side="left")
+        n = self.label(f, "today", MUTED, 8)
+        n.pack(side="left", padx=(6, 0), pady=(5, 0))
+        Tip(f, gem_tip, (m, v, n))
+        f2 = tk.Frame(b, bg=CARD)
+        f2.pack(anchor="w")
+        v2 = self.tb["total"] = self.label(f2, "0", TEXT, 9, "semi")
+        v2.pack(side="left")
+        n2 = self.label(f2, "in total", MUTED, 8)
+        n2.pack(side="left", padx=(5, 0))
+        Tip(f2, gem_tip, (v2, n2))
+        self.gem_reset = self.label(b, "", MUTED, 8, anchor="w")
+        self.gem_reset.pack(anchor="w")
+        Tip(self.gem_reset, "The Today counter starts again at midnight")
+
+        # compared with yesterday
+        b, h = block(3, 1, "vs yesterday", stretch=True)
+        self.vy_pct = self.label(b, "-", WHITE, 15, "head", anchor="w")
+        self.vy_pct.pack(anchor="w", pady=(4, 0))
+        self.vy_diff = self.label(b, "", TEXT, 9, "semi", anchor="w")
+        self.vy_diff.pack(anchor="w")
+        self.vy_avg = self.label(b, "", MUTED, 8, anchor="w")
+        self.vy_avg.pack(anchor="w")
+        Tip(self.vy_pct, "Today's gems compared with all of yesterday.\n"
+                         "Average: gems per day over the days you farmed.")
         self.sec["marches"] = {}
         self.mfilter, self.mtabs, self._mlay = "all", {}, None
 
