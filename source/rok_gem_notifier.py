@@ -141,6 +141,7 @@ CHANGELOG = [
         "Right column on every tab: next resend, up next, gems and the log",
         "Donate, bug report and Discord moved to Settings > Help & support",
         "\"by ChanaMasala\" and the version moved to the bottom of the right column",
+        "Gems farmed box on top of the Marches page, bigger Log",
     ]),
     ("1.0.13", "2026-11-27", [
         "Log keeps a history with times: scroll back, or Clear it",
@@ -2188,28 +2189,11 @@ class App:
         self.up_empty = self.label(b, "No timers yet - press Scan", MUTED, 9, anchor="w")
         self.up_empty.pack(fill="x", pady=(4, 0))
 
-        b, h = self.card(col, "Gems")
-        self.gem_reset = self.label(h, "", MUTED, 8)
-        self.gem_reset.pack(side="right")
-        Tip(self.gem_reset, "The Today counter starts again at midnight")
-        g = tk.Frame(b, bg=CARD)
-        g.pack(fill="x", pady=(4, 0))
-        gem_tip = ("Gem Mine level x = x*10 gems per finished gather (L1 10 ... L4 40).\n"
-                   "Commander talents and buffs are not counted.")
-        self.tb = {}
-        for key, name, size in (("today", "today", 16), ("total", "all time", 11)):
-            f = tk.Frame(g, bg=CARD)
-            f.pack(anchor="w")
-            m = self.label(f, "\u25c6", GEM_RED, 8)
-            m.pack(side="left", padx=(0, 5))
-            v = self.tb[key] = self.label(f, "0", WHITE, size, "head")
-            v.pack(side="left")
-            n = self.label(f, name, MUTED, 8)
-            n.pack(side="left", padx=(5, 0), pady=(4, 0))
-            Tip(f, gem_tip, (m, v, n))
         foot = tk.Frame(col, bg=BG)                  # credit + version, at the very bottom
         foot.pack(side="bottom", fill="x", pady=(8, 0))
-        self.label(foot, "by ChanaMasala", MUTED, 8).pack(side="left")
+        Pill(foot, f"by {DISCORD_NAME}", "", self.copy_discord, h=24, size=8, padx=10, fill=FIELD,
+             hover=FIELD_HI, fg=DISCORD, kind="med",
+             tip="Found a bug or have an idea? Click to copy my Discord name").pack(side="left")
         self.label(foot, f"v{APP_VERSION}", MUTED, 8).pack(side="right")
         self.build_log(col)
 
@@ -2463,6 +2447,9 @@ class App:
         ch.pack(side="left", padx=(10, 0))
         d = self.label(left, desc, MUTED, 9, anchor="w", justify="left", wraplength=wrap)
         d.pack(anchor="w", pady=(1, 0))
+        # wrap to the room actually left beside the page's buttons, so nothing is cut off
+        left.bind("<Configure>", lambda e: d.configure(wraplength=max(200, min(wrap, e.width - 8))),
+                  add="+")
         self.sec[key] = {"box": box, "title": ttl, "chip": ch, "desc": d, "left": left,
                          "right": right}
         return right
@@ -2771,24 +2758,29 @@ class App:
                ("action", "Needs you", ("update", "ready")))
 
     def build_marches(self, parent):
-        # tiles across the top (like Rabbit's Today / Farmed / Runtime)
-        tiles = tk.Frame(parent, bg=BG)
-        tiles.pack(fill="x", pady=(0, 10))
+        # Gems farmed, across the top (like Rabbit's "Farmed today")
         self.stats, self.stat_sub = {}, {}
-        for c, (key, name, col, sub) in enumerate((
-                ("gathering", "Gathering", GREEN, "marches"),
-                ("walking", "Marching", ORANGE, "on the way"),
-                ("returning", "Returning", BLUE, "going home"),
-                ("action", "Need you", RED, "scan or resend"))):
-            tiles.columnconfigure(c, weight=1, uniform="tile")
-            box = Box(tiles, CARD, radius=8, pad=(14, 9), outline=BORDER)
-            box.grid(row=0, column=c, sticky="we", padx=(0 if c == 0 else 5, 0 if c == 3 else 5))
-            self.label(box.body, name, MUTED, 9, anchor="w").pack(fill="x")
-            v = self.label(box.body, "0", col, 16, "head", anchor="w")
-            v.pack(fill="x")
-            sl = self.label(box.body, sub, MUTED, 8, anchor="w")
-            sl.pack(fill="x")
-            self.stats[key], self.stat_sub[key] = v, sl
+        gb, gh = self.card(parent, "Gems farmed", pad=(16, 10), pady=(0, 10))
+        self.gem_reset = self.label(gh, "", MUTED, 8)
+        self.gem_reset.pack(side="right")
+        Tip(self.gem_reset, "The Today counter starts again at midnight")
+        g = tk.Frame(gb, bg=CARD)
+        g.pack(fill="x", pady=(4, 0))
+        gem_tip = ("Gem Mine level x = x*10 gems per finished gather (L1 10 ... L4 40).\n"
+                   "Commander talents and buffs are not counted.")
+        self.tb = {}
+        for k, (key, name) in enumerate((("today", "today"), ("total", "all time"))):
+            if k:
+                tk.Frame(g, bg=BORDER, width=1).pack(side="left", fill="y", padx=22, pady=2)
+            f = tk.Frame(g, bg=CARD)
+            f.pack(side="left")
+            m = self.label(f, "◆", GEM_RED, 9)
+            m.pack(side="left", padx=(0, 7))
+            v = self.tb[key] = self.label(f, "0", WHITE, 16, "head")
+            v.pack(side="left")
+            n = self.label(f, name, MUTED, 9)
+            n.pack(side="left", padx=(7, 0), pady=(6, 0))
+            Tip(f, gem_tip, (m, v, n))
         self.sec["marches"] = {}
         self.mfilter, self.mtabs, self._mlay = "all", {}, None
 
@@ -2876,8 +2868,6 @@ class App:
                 on = k == self.mfilter
                 self.mtabs[k].set(text=f"{name}  {c[k]}", fill=ACCENT if on else FIELD,
                                   hover=ACCENT_HI if on else FIELD_HI)
-        self.stat_sub["gathering"].configure(text=f"of {self.n} march{'es' if self.n != 1 else ''}")
-        self.stat_sub["action"].configure(text="scan or resend" if c["action"] else "all good")
 
     def set_filter(self, key):
         self.mfilter = key
