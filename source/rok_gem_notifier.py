@@ -144,6 +144,7 @@ CHANGELOG = [
         "Gems farmed box on top of the Marches page, bigger Log",
         "Today's gathers by mine level, and today compared with yesterday",
         "Brand box with rotating tips on the Marches page",
+        "Gems farmed and vs yesterday in one box",
         "Overlay: header with today's gems and next resend, progress line per march",
     ]),
     ("1.0.13", "2026-11-27", [
@@ -473,6 +474,7 @@ CLOSE_HOVER = "#c42b1c"    # Windows' red for the close button
 OFFWHITE = "#ece7e2"       # sidebar menu text
 NEWS_YELLOW = "#f0d27a"    # What's New in the sidebar
 TROPHY_RED = "#ff6b6b"     # Top Donators in the sidebar
+GEM_DIM = "#c4615b"        # gem counts: a quieter gem red
 PANEL, INPUT_BG, LINE = CARD, FIELD, BORDER          # older names, still used by the overlay
 TEXT, MUTED, WHITE = "#a6a09b", "#79716b", "#fafaf9"
 GRAY = MUTED
@@ -2298,7 +2300,7 @@ class App:
         self.tb["today"].configure(text=f"{GEMS['daily']:,}")
         t = time.localtime(now)
         mid = 86400 - (t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
-        self.gem_reset.configure(text=f"resets in {mid // 3600}h {mid % 3600 // 60:02d}m")
+        self.gem_reset.configure(text=f"resets {mid // 3600}h {mid % 3600 // 60:02d}m")
         self.paint_blocks()
         act = [s for s in slots[:self.n] if s.gatherer]
         soon = [s for s in act if s.gather_due and s.status in ("gathering", "ready")]
@@ -2373,12 +2375,12 @@ class App:
             pct = diff * 100 / y
             self.vy_pct.configure(text=f"{pct:+.0f}%", fg=GREEN if diff >= 0 else RED)
         else:
-            self.vy_pct.configure(text="new" if today else "-", fg=GREEN if today else MUTED)
-        self.vy_diff.configure(text=f"{diff:+,} gems  ({y:,} yesterday)",
+            self.vy_pct.configure(text="new" if today else "", fg=GREEN if today else MUTED)
+        self.vy_diff.configure(text=f"{diff:+,} vs yesterday ({y:,})",
                                fg=GREEN if diff > 0 else RED if diff < 0 else TEXT)
         days = h["days"]
         avg = round(sum(days.values()) / len(days)) if days else 0
-        self.vy_avg.configure(text=f"avg {avg:,} / day over {len(days)} day{'s' if len(days) != 1 else ''}")
+        self.vy_avg.configure(text=f"avg {avg:,} a day ({len(days)} day{'s' if len(days) != 1 else ''})")
 
     def paint_segments(self, force=False):
         """One small block per march in its status colour (like Rabbit's march blocks)."""
@@ -2740,7 +2742,7 @@ class App:
         for b in (self.tray_btn, self.ov_btn, self.move_btn, self.clear_btn):
             b.pack(side="right", padx=(0, 4))
         ok = self.hotkeys_ok                           # hotkey status, like Rabbit's "Running"
-        live = Pill(bar, "Live" if ok else "Hotkeys off", "\u25cf", h=24, size=8, padx=10,
+        live = Pill(bar, "\u25cf  Live" if ok else "\u25cf  Hotkeys off", "", h=28, size=8, padx=11,
                     fill=FIELD, fg=GREEN if ok else RED, kind="med", outline=EDGE)
         live.pack(side="right", padx=(0, 8))
         Tip(live, (lambda: "Live: " + " / ".join(key_label(k) for k in self.keys.values())
@@ -2933,60 +2935,57 @@ class App:
             self.gt[L] = (n, g)
         Tip(lv, "Gem Mines finished today, by level: how many, and the gems they gave")
 
-        # brand box: logo, name and a tip that changes every so often
-        bb = Box(row, CARD, radius=8, pad=(14, 9), outline=ACCENT_LINE, fill_y=True)
-        bb.grid(row=0, column=1, sticky="nsew", padx=5)
+        # brand box (two columns wide): logo, name and a tip that changes every so often
+        bb = Box(row, CARD, radius=8, pad=(16, 10), outline=ACCENT_LINE, fill_y=True)
+        bb.grid(row=0, column=1, columnspan=2, sticky="nsew", padx=5)
         brow = tk.Frame(bb.body, bg=CARD)
         brow.pack(fill="x")
-        self._logo_brand = self.logo(26, rounded=True)
-        tk.Label(brow, image=self._logo_brand, bg=CARD, bd=0).pack(side="left", padx=(0, 8))
+        self._logo_brand = self.logo(34, rounded=True)
+        tk.Label(brow, image=self._logo_brand, bg=CARD, bd=0).pack(side="left", padx=(0, 10))
         nm = tk.Frame(brow, bg=CARD)
         nm.pack(side="left")
         t1 = tk.Frame(nm, bg=CARD)
         t1.pack(anchor="w")
-        self.label(t1, "ROK Gem", WHITE, 10, "head").pack(side="left")
-        self.label(t1, "Notifier", TITLE_RED, 10, "head").pack(side="left", padx=(3, 0))
+        self.label(t1, "ROK Gem", WHITE, 12, "head").pack(side="left")
+        self.label(t1, "Notifier", TITLE_RED, 12, "head").pack(side="left", padx=(4, 0))
         self.label(nm, "Happy gem farming!", MUTED, 8).pack(anchor="w")
-        self.tip_lbl = self.label(bb.body, "", TEXT, 8, anchor="w", justify="left", wraplength=180)
-        self.tip_lbl.pack(fill="x", pady=(6, 0))
+        self.tip_lbl = self.label(bb.body, "", TEXT, 8, anchor="w", justify="left", wraplength=360)
+        self.tip_lbl.pack(fill="x", pady=(7, 0))
         bb.body.bind("<Configure>", lambda e: self.tip_lbl.configure(
             wraplength=max(120, e.width - 4)), add="+")
         self.tip_i = 0
         self.next_tip()
 
-        # gems farmed
-        b, h = block(2, 1, "Gems farmed", stretch=True)
+        # gems farmed, with today against yesterday
+        b, h = block(3, 1, "Gems farmed")
+        self.gem_reset = self.label(h, "", MUTED, 8)
+        self.gem_reset.pack(side="right")
+        Tip(self.gem_reset, "The Today counter starts again at midnight")
         self.tb = {}
         f = tk.Frame(b, bg=CARD)
-        f.pack(anchor="w", pady=(4, 0))
+        f.pack(fill="x", pady=(4, 0))
         m = self.label(f, "\u25c6", GEM_RED, 9)
         m.pack(side="left", padx=(0, 6))
-        v = self.tb["today"] = self.label(f, "0", WHITE, 15, "head")
+        v = self.tb["today"] = self.label(f, "0", GEM_DIM, 15, "head")
         v.pack(side="left")
         n = self.label(f, "today", MUTED, 8)
         n.pack(side="left", padx=(6, 0), pady=(5, 0))
         Tip(f, gem_tip, (m, v, n))
+        self.vy_pct = self.label(f, "-", MUTED, 10, "head")
+        self.vy_pct.pack(side="right", pady=(3, 0))
+        Tip(self.vy_pct, "Today's gems compared with all of yesterday.\n"
+                         "Average: gems per day over the days you farmed.")
         f2 = tk.Frame(b, bg=CARD)
         f2.pack(anchor="w")
-        v2 = self.tb["total"] = self.label(f2, "0", TEXT, 9, "semi")
+        v2 = self.tb["total"] = self.label(f2, "0", GEM_DIM, 9, "semi")
         v2.pack(side="left")
         n2 = self.label(f2, "in total", MUTED, 8)
         n2.pack(side="left", padx=(5, 0))
         Tip(f2, gem_tip, (v2, n2))
-        self.gem_reset = self.label(b, "", MUTED, 8, anchor="w")
-        self.gem_reset.pack(anchor="w")
-        Tip(self.gem_reset, "The Today counter starts again at midnight")
-
-        # compared with yesterday
-        b, h = block(3, 1, "vs yesterday", stretch=True)
-        self.vy_pct = self.label(b, "-", WHITE, 15, "head", anchor="w")
-        self.vy_pct.pack(anchor="w", pady=(4, 0))
-        self.vy_diff = self.label(b, "", TEXT, 9, "semi", anchor="w")
+        self.vy_diff = self.label(b, "", TEXT, 8, anchor="w")
         self.vy_diff.pack(anchor="w")
         self.vy_avg = self.label(b, "", MUTED, 8, anchor="w")
         self.vy_avg.pack(anchor="w")
-        Tip(self.vy_pct, "Today's gems compared with all of yesterday.\n"
-                         "Average: gems per day over the days you farmed.")
         self.sec["marches"] = {}
         self.mfilter, self.mtabs, self._mlay = "all", {}, None
 
