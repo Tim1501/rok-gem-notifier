@@ -120,7 +120,7 @@ import cv2
 import numpy as np
 import pytesseract
 
-APP_VERSION = "1.0.13"
+APP_VERSION = "1.0.14"
 UPDATE_REPO = "Tim1501/rok-gem-notifier"     # GitHub repository new versions are published in
 UPDATE_ASSET = "ROK-Gem-Notifier.exe"     # release file name (+ ".sha256" checksum file)
 HOTKEY_ACTIONS = (("scan", "Scan"), ("move", "Move"), ("clear", "Clear"))
@@ -136,15 +136,12 @@ DONORS_FILE = "donors.json"               # last list downloaded, for offline us
 # entry of the version it publishes as the GitHub release notes.
 CHANGELOG = [
     ("1.0.14", "2026-12-01", [
+        "Compact new layout: tabs in the title bar and a right-hand column",
+        "Right column on every tab: next resend, up next and a bigger Log",
+        "Marches: today's gathers by mine level, gems farmed and vs yesterday",
+        "Brand box with tips that change every few seconds",
         "New minimise, maximise and close buttons in the app's own style",
-        "Compact new layout: tabs in the title bar, tiles and a right-hand column",
-        "Right column on every tab: next resend, up next, gems and the log",
         "Donate, bug report and Discord moved to Settings > Help & support",
-        "\"by ChanaMasala\" and the version moved to the bottom of the right column",
-        "Gems farmed box on top of the Marches page, bigger Log",
-        "Today's gathers by mine level, and today compared with yesterday",
-        "Brand box with rotating tips on the Marches page",
-        "Gems farmed and vs yesterday in one box",
     ]),
     ("1.0.13", "2026-11-27", [
         "Log keeps a history with times: scroll back, or Clear it",

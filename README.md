@@ -104,7 +104,7 @@ and on the [releases page](https://github.com/Tim1501/rok-gem-notifier/releases)
 
 ## Reporting a bug
 
-1. In the app, click **Generate Bug Report** (bottom of the sidebar).
+1. In the app, open **Settings > Help & support** and click **Generate Bug Report**.
 2. A zip file appears on your Desktop, for example
    `ROK Gem Notifier bug report 2026-11-05 1530.zip`. It contains the app's error log,
    your settings and timers, basic system info (Windows version, screen size), and
