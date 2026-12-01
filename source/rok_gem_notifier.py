@@ -140,6 +140,7 @@ CHANGELOG = [
         "Compact new layout: tabs in the title bar, tiles and a right-hand column",
         "Right column on every tab: next resend, up next, gems and the log",
         "Donate, bug report and Discord moved to Settings > Help & support",
+        "\"by ChanaMasala\" and the version moved to the bottom of the right column",
     ]),
     ("1.0.13", "2026-11-27", [
         "Log keeps a history with times: scroll back, or Clear it",
@@ -1665,9 +1666,11 @@ def make_dot(look, size):
 class Box(tk.Canvas):
     """Rounded card. Put children in .body; the height follows the content."""
 
-    def __init__(self, parent, fill, radius=12, pad=(16, 14), outline=None, shrink=False):
+    def __init__(self, parent, fill, radius=12, pad=(16, 14), outline=None, shrink=False,
+                 stretch=False):
         super().__init__(parent, bg=parent["bg"], highlightthickness=0, bd=0, width=10, height=1)
         self.fill, self.radius, self.outline, self.shrink = fill, radius, outline, shrink
+        self.stretch = stretch          # fill the height it is given (the Log card)
         self.px, self.py = pad
         self.body = tk.Frame(self, bg=fill)
         self._win = self.create_window(self.px, self.py, window=self.body, anchor="nw")
@@ -1676,6 +1679,17 @@ class Box(tk.Canvas):
         self.bind("<Configure>", self._fit, add="+")
 
     def _fit(self, e=None):
+        if self.stretch:                     # as tall as the space it gets, body fills it
+            w, h = self.winfo_width(), self.winfo_height()
+            if w > 2 * self.px and h > 2 * self.py:
+                self.itemconfigure(self._win, width=w - 2 * self.px, height=h - 2 * self.py)
+            if w > 1 and h > 1 and (w, h, self.fill, self.outline) != self._size:
+                self._size = (w, h, self.fill, self.outline)
+                self._img = rr(w, h, self.radius, self.fill, self.outline)
+                self.delete("bg")
+                self.create_image(0, 0, image=self._img, anchor="nw", tags="bg")
+                self.tag_lower("bg")
+            return
         h = self.body.winfo_reqheight() + 2 * self.py
         if self.shrink:                     # as wide as the content (overlay)
             w = self.body.winfo_reqwidth() + 2 * self.px
@@ -2130,7 +2144,7 @@ class App:
 
     def card(self, parent, title, pad=(14, 10), fill="x", expand=False, pady=(0, 10)):
         """Compact card with a small grey title (Rabbit style). Returns (body, header)."""
-        box = Box(parent, CARD, radius=8, pad=pad, outline=BORDER)
+        box = Box(parent, CARD, radius=8, pad=pad, outline=BORDER, stretch=expand)
         box.pack(fill=fill, expand=expand, pady=pady)
         head = tk.Frame(box.body, bg=CARD)
         head.pack(fill="x")
@@ -2193,6 +2207,10 @@ class App:
             n = self.label(f, name, MUTED, 8)
             n.pack(side="left", padx=(5, 0), pady=(4, 0))
             Tip(f, gem_tip, (m, v, n))
+        foot = tk.Frame(col, bg=BG)                  # credit + version, at the very bottom
+        foot.pack(side="bottom", fill="x", pady=(8, 0))
+        self.label(foot, "by ChanaMasala", MUTED, 8).pack(side="left")
+        self.label(foot, f"v{APP_VERSION}", MUTED, 8).pack(side="right")
         self.build_log(col)
 
     def paint_side(self, now):
@@ -2538,9 +2556,7 @@ class App:
         a.pack(side="left", padx=(8, 0))
         b = self.label(left, "Notifier", TITLE_RED, 11, "head")
         b.pack(side="left", padx=(4, 0))
-        c = self.label(left, "by ChanaMasala", MUTED, 8)
-        c.pack(side="left", padx=(6, 0), pady=(2, 0))
-        for w in (bar, left, lg, a, b, c):              # grab anywhere on the bar to move
+        for w in (bar, left, lg, a, b):                 # grab anywhere on the bar to move
             w.bind("<ButtonPress-1>", self._tb_drag)
             w.bind("<Double-Button-1>", lambda e: self.toggle_max())
 
@@ -2602,8 +2618,9 @@ class App:
         for b in (self.tray_btn, self.ov_btn, self.move_btn, self.clear_btn):
             b.pack(side="right", padx=(0, 4))
         ok = self.hotkeys_ok                           # hotkey status, like Rabbit's "Running"
-        live = self.label(bar, "\u25cf", GREEN if ok else RED, 10)
-        live.pack(side="right", padx=(0, 6))
+        live = self.label(bar, "\u25cf Live" if ok else "\u25cf Hotkeys off", GREEN if ok else RED,
+                          8, "med")
+        live.pack(side="right", padx=(0, 10))
         Tip(live, (lambda: "Live: " + " / ".join(key_label(k) for k in self.keys.values())
                    + " work everywhere, even in the game") if ok else
             "Hotkeys off - they could not be registered. Run the app as administrator.")
@@ -2741,6 +2758,7 @@ class App:
         t.tag_configure("body", foreground=WHITE)
         t.tag_configure("err", foreground=RED)
         t.pack(fill="both", expand=True, pady=(6, 0))
+        t.bind("<Configure>", lambda e: t.see("end"), add="+")      # resized: keep newest in view
         # the wheel scrolls the log itself, not the page behind it
         t.bind("<MouseWheel>", lambda e: (t.yview_scroll(int(-e.delta / 120) * 2, "units"),
                                           "break")[1])
@@ -3386,7 +3404,7 @@ class App:
         self.set_result("CLEARED: all timers reset")
         self.save_state()
 
-    LOG_ROWS = 14       # visible lines in the Log box
+    LOG_ROWS = 4        # smallest Log height in lines; it grows to fill the column
     LOG_KEEP = 300      # lines kept for scrolling back
 
     def set_result(self, text, color=None):
