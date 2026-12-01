@@ -135,6 +135,9 @@ DONORS_FILE = "donors.json"               # last list downloaded, for offline us
 # Newest first. Shown in the sidebar under "What's new"; release.py uses the
 # entry of the version it publishes as the GitHub release notes.
 CHANGELOG = [
+    ("1.0.14", "2026-12-01", [
+        "New minimise, maximise and close buttons in the app's own style",
+    ]),
     ("1.0.13", "2026-11-27", [
         "Log keeps a history with times: scroll back, or Clear it",
         "Sidebar: bold menu, trophy for Top Donators, icons lined up",
@@ -1580,6 +1583,40 @@ class Tip:
         t.geometry(f"+{self.w.winfo_rootx()}+{self.w.winfo_rooty() + self.w.winfo_height() + 6}")
 
 
+def make_wicon(kind, size, color):
+    """Window button icon in the app's style: thin rounded strokes.
+    kind: min, max, restore or close."""
+    from PIL import Image, ImageDraw
+    k = 8
+    S = size * k
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    w = max(2, round(S * 0.11))                 # stroke width
+    a, b = S * 0.10, S * 0.90                  # icon box
+    if kind == "min":
+        y = S * 0.5
+        d.rounded_rectangle([a, y - w / 2, b, y + w / 2], radius=w / 2, fill=color)
+    elif kind == "max":
+        d.rounded_rectangle([a, a, b, b], radius=S * 0.18, outline=color, width=w)
+    elif kind == "restore":
+        o = S * 0.2                           # back window, peeking out top-right
+        d.rounded_rectangle([a + o, a, b, b - o], radius=S * 0.14, outline=color, width=w)
+        im2 = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        ImageDraw.Draw(im2).rounded_rectangle([a, a + o, b - o, b], radius=S * 0.14,
+                                              outline=color, width=w)
+        mask = Image.new("L", (S, S), 0)          # cut the back window where the front one sits
+        ImageDraw.Draw(mask).rounded_rectangle([a - w, a + o - w, b - o + w, b + w],
+                                               radius=S * 0.16, fill=255)
+        im.paste((0, 0, 0, 0), (0, 0), mask)
+        im.alpha_composite(im2)
+    elif kind == "close":
+        for p1, p2 in (((a, a), (b, b)), ((a, b), (b, a))):
+            d.line([p1, p2], fill=color, width=w)
+            for x, y in (p1, p2):                 # round ends
+                d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=color)
+    return im.resize((size, size), Image.LANCZOS)
+
+
 def make_trophy(size, color):
     """Small trophy cup (Top Donators menu icon)."""
     from PIL import Image, ImageDraw
@@ -1671,7 +1708,7 @@ class Pill(tk.Canvas):
 
     def __init__(self, parent, text="", icon="", cmd=None, fill=FIELD, fg=WHITE, hover=None,
                  h=34, padx=14, size=10, width=None, radius=None, icon_fg=None, anchor="center",
-                 tip=None, outline=None, kind="semi", img=None, iconbox=None):
+                 tip=None, outline=None, kind="semi", img=None, iconbox=None, img_hover=None):
         super().__init__(parent, bg=parent["bg"], highlightthickness=0, bd=0, height=h,
                          cursor="hand2" if cmd else "")
         self.text, self.icon, self.cmd = text, icon, cmd
@@ -1680,6 +1717,7 @@ class Pill(tk.Canvas):
         self.radius = 6 if radius is None else radius
         self.outline, self.kind = outline, kind
         self.img, self.iconbox = img, iconbox     # picture icon / fixed icon column (menus)
+        self.img_hover = img_hover                # picture shown while the mouse is over it
         self._over = False
         if cmd:
             self.bind("<Enter>", lambda e: self._hov(True))
@@ -1727,7 +1765,8 @@ class Pill(tk.Canvas):
         self.create_image(0, 0, image=self._img, anchor="nw")
         x = self.padx if self.anchor == "w" else (w - tw - iw - gap) / 2
         if self.img:
-            self.create_image(x + iw / 2, self.h / 2, image=self.img, anchor="center")
+            pic = self.img_hover if self._over and self.img_hover else self.img
+            self.create_image(x + iw / 2, self.h / 2, image=pic, anchor="center")
             x += iw + gap
         elif self.icon and self.iconbox:
             self.create_text(x + iw / 2, self.h / 2, text=self.icon, font=ift, anchor="center",
@@ -2484,21 +2523,20 @@ class App:
             w.bind("<ButtonPress-1>", self._tb_drag)
             w.bind("<Double-Button-1>", lambda e: self.toggle_max())
 
-        # window buttons (right edge, full bar height, like Windows' own)
+        # window buttons: same rounded style as the app's buttons, drawn icons
+        from PIL import ImageTk
+        self._wicons = {(kind, hot): ImageTk.PhotoImage(make_wicon(kind, 13, WHITE if hot else TEXT))
+                        for kind in ("min", "max", "restore", "close") for hot in (False, True)}
         self.win_btns = {}
-        for key, ic, cmd, tip in (("close", "w_close", self.quit_app, "Close"),
-                                  ("max", "w_max", self.toggle_max, "Maximise"),
-                                  ("min", "w_min", self.minimize, "Minimise")):
-            lb = tk.Label(bar, text=glyph(ic) or {"close": "x", "max": "[]", "min": "_"}[key],
-                          bg=TITLEBAR, fg=TEXT, font=icon_font(8), width=6, padx=6)
-            lb.pack(side="right", fill="y")
-            hov = CLOSE_HOVER if key == "close" else FIELD
-            lb.bind("<Enter>", lambda e, w=lb, h=hov: w.configure(bg=h, fg=WHITE))
-            lb.bind("<Leave>", lambda e, w=lb: w.configure(bg=TITLEBAR, fg=TEXT))
-            lb.bind("<ButtonRelease-1>", lambda e, w=lb, f=cmd: (
-                0 <= e.x < w.winfo_width() and 0 <= e.y < w.winfo_height()) and f())
-            self.win_btns[key] = lb
-        tk.Frame(bar, bg=BORDER, width=1).pack(side="right", fill="y", pady=12, padx=(10, 6))
+        for key, cmd, tip, hov in (("close", self.quit_app, "Close", CLOSE_HOVER),
+                                   ("max", self.toggle_max, "Maximise", FIELD_HI),
+                                   ("min", self.minimize, "Minimise", FIELD_HI)):
+            b = Pill(bar, "", "", cmd, fill=FIELD, hover=hov, h=30, width=34,
+                     outline=EDGE, img=self._wicons[(key, False)],
+                     img_hover=self._wicons[(key, True)], tip=tip)
+            b.pack(side="right", padx=(0, 12 if key == "close" else 6))
+            self.win_btns[key] = b
+        tk.Frame(bar, bg=BORDER, width=1).pack(side="right", fill="y", pady=12, padx=(8, 8))
 
         # app buttons
         self.scan_btn = Pill(bar, "Scan", glyph("scan"), self.start_scan, fill=ACCENT,
@@ -2532,11 +2570,9 @@ class App:
 
     def _win_state(self, e=None):
         """Maximise button shows 'restore' while the window is maximised."""
-        z = self.root.state() == "zoomed"
-        b = self.win_btns["max"]
-        ic = glyph("w_restore" if z else "w_max")
-        if ic and b.cget("text") != ic:
-            b.configure(text=ic)
+        kind = "restore" if self.root.state() == "zoomed" else "max"
+        self.win_btns["max"].set(img=self._wicons[(kind, False)],
+                                 img_hover=self._wicons[(kind, True)])
 
     # ---------- Top Donators page
     def build_board(self, b):
